@@ -824,3 +824,49 @@ carries **its own upstream license** instead.
 > **follows the host compositor's license**, not MIT — e.g. a copy embedded into GPL
 > KWin is distributed under KWin's GPL terms. The MIT grant applies to the canonical
 > library in this repo.
+
+---
+
+## 17. Open goal: Anland 5.x / 6.x coexistence
+
+Upstream states that 5.x and 6.x cannot coexist. Source analysis concludes this is
+**theoretically possible but unsupported** — the blockers are singleton naming and
+physical exclusivity, not an insurmountable technical barrier.
+
+### 17.1 Conflict surface
+
+| Conflict | Kind | Solvable? |
+|---|---|---|
+| socket paths (`/data/local/tmp/display_daemon.sock`, `ANLAND_SOCKET`, `runtime_dir`) | file paths | already configurable |
+| Binder service name `anland.host` | global singleton | rename + rebuild |
+| SELinux `plat_service_contexts` / `anland_host_service` / `awl_daemon` | system overlay | merge into one |
+| `AWL_CFG_PATH` hardcoded `/data/adb/modules/anland-awl` | compile-time constant | derive from module dir |
+| PulseAudio socket / cookie | runtime_dir | separate dirs |
+| display surface / evdev / audio focus | physical exclusivity | needs master/slave arbitration |
+
+> 6.x daemon↔app transport uses binder fd passing, **not** a wayland-0 socket file,
+> so changing socket paths alone cannot solve coexistence.
+
+### 17.2 What "coexistence" means here
+
+- ✅ **Co-installed, switchable**: both instances installed with independent state;
+  exactly one active at a time (the other frozen) — feasible.
+- ❌ **Two desktops fully foreground at once**: screen / input / audio are single
+  physical resources — pointless.
+
+### 17.3 Implementation checklist
+
+1. 6.x: rename `AWL_BINDER_NAME` to `anland6.host`; update app-side `getService`
+   literals (`WlBinder.java`, `AwlClient.java`) and the SELinux context entry.
+2. Replace hardcoded `AWL_CFG_PATH` with a module-dir-derived path so
+   `anland-awl` / `anland-awl6` can coexist.
+3. Merge the two `plat_service_contexts` overlays instead of overwriting each other.
+4. Keep distinct APK package names (5.x `com.anland` / 6.x `com.anlandnext`);
+   do not let `service.sh` grant permissions to the wrong one.
+5. Use two separate `XDG_RUNTIME_DIR`s in the container (wayland-0, bus, pulse.sock).
+6. Add a master/slave arbitration layer: freeze/resume input grab, display windows
+   and audio sink on switch.
+
+### 17.4 Status
+
+- [ ] Not started
