@@ -779,3 +779,43 @@ void *event_thread_func(void *arg) {
 
 > 移植嵌入自身源码树的**参考 C 库拷贝**，**跟随宿主合成器的许可**，而非 MIT——
 > 例如嵌入 GPL 版 KWin 的拷贝按 KWin 的 GPL 条款分发。MIT 仅覆盖本仓库中的权威库本身。
+
+---
+
+## 17. 待完成目标：Anland 5.x / 6.x 共存
+
+官方说明 5.x 与 6.x 不能共存。经源码分析，结论是**理论可行、当前不支持**——
+冲突来自单例命名与物理独占，不是不可逾越的技术障碍。
+
+### 17.1 冲突面分析
+
+| 冲突点 | 类型 | 可解性 |
+|---|---|---|
+| socket 路径（`/data/local/tmp/display_daemon.sock`、`ANLAND_SOCKET`、`runtime_dir`） | 文件路径 | 已可配置 |
+| Binder 服务名 `anland.host` | 系统全局单例 | 改名 + 重编译 |
+| SELinux `plat_service_contexts` / `anland_host_service` / `awl_daemon` | 系统 overlay | 合并为一份 |
+| `AWL_CFG_PATH` 硬编码 `/data/adb/modules/anland-awl` | 编译期常量 | 按模块名推导 |
+| PulseAudio socket / cookie | runtime_dir | 分目录即可 |
+| 显示 surface / evdev / 音频焦点 | 物理独占 | 需主从仲裁 |
+
+> 6.x 的 daemon↔app 连接走 binder fd 传递，**不经过 wayland-0 socket 文件**，
+> 因此只改 socket 路径无法解决共存问题。
+
+### 17.2 「共存」的准确定义
+
+- ✅ **并存可切换**：两个实例同时安装、状态独立，同一时刻只有一个 active（另一个冻结）——可行。
+- ❌ **双桌面同时前台可用**：屏幕 / 输入 / 音频是单份物理资源，同时全前台只会互相抢占——无实际意义。
+
+### 17.3 实施清单
+
+1. 6.x：`AWL_BINDER_NAME` 改为 `anland6.host`，同步 app 侧 `getService` 字面量
+   （`WlBinder.java`、`AwlClient.java`）与 SELinux context 条目。
+2. `AWL_CFG_PATH` 由硬编码改为按模块目录推导，允许 `anland-awl` / `anland-awl6` 并存。
+3. 两份 `plat_service_contexts` overlay 合并，避免互相覆盖。
+4. 两套 APK 保持不同包名（5.x `com.anland` / 6.x `com.anlandnext`），`service.sh` 不串台授权。
+5. 容器内使用两个独立 `XDG_RUNTIME_DIR`（wayland-0、bus、pulse.sock 才真正分离）。
+6. 增加主从仲裁层：切换时冻结 / 恢复输入抓取、显示窗口与音频 sink。
+
+### 17.4 状态
+
+- [ ] 未开始
